@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>手机打砖块</title>
+    <style>
+        /* CSS样式：极简卡通 + 移动端适配 */
+        @import url('https://fonts.googleapis.com/css2?family=Fredoka+One&display=swap');
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #34495e; /* 深蓝色背景 */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: 'Fredoka One', cursive;
+            overflow: hidden;
+            /* 确保页面高度充满视口，避免地址栏遮挡 */
+            height: calc(var(--vh, 1vh) * 100); 
+        }
+
+        #game-container {
+            position: relative;
+            width: 450px; /* 适配竖屏手机宽度 */
+            height: 800px; /* 适配竖屏手机高度 */
+            box-shadow: 0 15px 30px rgba(0,0,0,0.4);
+            border-radius: 20px;
+            overflow: hidden;
+            border: 10px solid #2c3e50;
+            box-sizing: content-box;
+        }
+
+        canvas {
+            display: block;
+            background-color: #ecf0f1; /* 浅灰色画布背景 */
+        }
+
+        /* ------------------- UI 结算界面 ------------------- */
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            background: rgba(52, 73, 94, 0.95); /* 覆盖层深色 */
+            backdrop-filter: blur(5px);
+            opacity: 1;
+            transition: opacity 0.3s;
+            z-index: 10;
+            text-align: center;
+        }
+
+        .hidden {
+            pointer-events: none;
+            opacity: 0 !important;
+        }
+
+        h1 {
+            color: #f1c40f;
+            font-size: 50px;
+            margin-bottom: 20px;
+            text-shadow: 3px 3px 0 #e67e22;
+            transform: rotate(-3deg);
+        }
+
+        .score-box {
+            background: #fff;
+            padding: 15px 30px;
+            margin: 10px 0;
+            border-radius: 15px;
+            box-shadow: 0 5px 0 #bdc3c7;
+            width: 70%;
+        }
+        
+        .score-box p {
+             font-size: 18px;
+             color: #7f8c8d;
+             margin: 0 0 5px 0;
+        }
+        
+        .score-box .score-value {
+             font-size: 36px;
+             color: #2c3e50;
+        }
+
+        #final-score {
+            color: #2ecc71; /* 当前分数颜色 */
+        }
+        
+        #high-score {
+            color: #e67e22; /* 最高分颜色 */
+        }
+
+        button {
+            margin-top: 30px;
+            padding: 18px 50px;
+            font-size: 26px;
+            font-family: 'Fredoka One', cursive;
+            background-color: #e74c3c;
+            color: white;
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            box-shadow: 0 8px 0 #c0392b;
+            transition: transform 0.1s, box-shadow 0.1s;
+        }
+
+        button:active {
+            transform: translateY(4px);
+            box-shadow: 0 4px 0 #c0392b;
+        }
+        
+        /* 移动端触摸控制区域提示 */
+        #touch-hint {
+            position: absolute;
+            bottom: 0;
+            width: 100%;
+            height: 100px; /* 底部触摸区域 */
+            pointer-events: none;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            z-index: 5;
+            padding: 0 20px;
+            box-sizing: border-box;
+            opacity: 0.5;
+            color: #2c3e50;
+        }
+        #touch-hint span {
+            font-size: 20px;
+            transform: rotate(90deg);
+        }
+
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas" width="450" height="800"></canvas>
+    
+    <div id="touch-hint" class="hidden">
+        <span>⬅️ 触摸左侧</span>
+        <span>触摸右侧 ➡️</span>
+    </div>
+
+    <div id="ui-layer">
+        <h1 id="title-text">打砖块!</h1>
+        
+        <div class="score-box">
+            <p>最高得分 (历史)</p>
+            <div id="high-score" class="score-value">0</div>
+        </div>
+
+        <div class="score-box">
+            <p>当前得分</p>
+            <div id="current-score" class="score-value">0</div>
+        </div>
+
+        <button id="start-btn">开始游戏</button>
+    </div>
+</div>
+
+<script>
+    // ------------------- 初始化和配置 -------------------
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const uiLayer = document.getElementById('ui-layer');
+    const titleText = document.getElementById('title-text');
+    const currentScoreText = document.getElementById('current-score');
+    const finalHighScoreText = document.getElementById('high-score');
+    const startBtn = document.getElementById('start-btn');
+    const touchHint = document.getElementById('touch-hint');
+
+    // 适配移动端100vh
+    let vh = window.innerHeight * 0.01;
+    document.documentElement.style.setProperty('--vh', `${vh}px`);
+
+    const W = canvas.width;
+    const H = canvas.height;
+
+    const config = {
+        paddleSpeed: 7,
+        ballSpeed: 6,
+        brickRows: 7,
+        brickCols: 5,
+        // 卡通色板
+        colors: ['#ff6b6b', '#feca57', '#48dbfb', '#ff9ff3', '#54a0ff', '#2ed573', '#ffa502'] 
+    };
+
+    // ------------------- 游戏状态变量 -------------------
+    let score = 0;
+    let highScore = localStorage.getItem('brick_breaker_high_score') || 0;
+    let gameRunning = false;
+    let animationId;
+    let particles = [];
+    let shakeDuration = 0;
+    let isMovingLeft = false;
+    let isMovingRight = false;
+    
+    // 初始化最高分显示
+    finalHighScoreText.innerText = highScore;
+
+    // ------------------- 对象定义 (按比例调整) -------------------
+    
+    // 挡板
+    const paddle = {
+        width: W * 0.3,   // 宽度占画布的30%
+        height: 15,
+        x: (W - W * 0.3) / 2,
+        y: H - 50,
+        dx: 0,
+        color: '#2c3e50',
+        radius: 8 // 圆角
+    };
+
+    // 球
+    const ball = {
+        radius: 8,
+        x: W / 2,
+        y: paddle.y - 15,
+        dx: config.ballSpeed,
+        dy: -config.ballSpeed,
+        color: '#ff4757'
+    };
+
+    // 砖块
+    const bricks = [];
+    const brickInfo = {
+        width: (W - 5 * 10) / config.brickCols - 5, // 砖块宽度
+        height: 25,
+        padding: 5, // 砖块间距
+        offsetTop: 60,
+        offsetLeft: 5 // 左侧起始
+    };
+
+    // ------------------- 初始化和重置 -------------------
+    
+    function initBricks() {
+        bricks.length = 0;
+        for(let c=0; c<config.brickCols; c++) {
+            bricks[c] = [];
+            for(let r=0; r<config.brickRows; r++) {
+                // 动态计算砖块位置
+                let brickX = (c * (brickInfo.width + brickInfo.padding)) + brickInfo.offsetLeft;
+                let brickY = (r * (brickInfo.height + brickInfo.padding)) + brickInfo.offsetTop;
+
+                bricks[c][r] = { 
+                    x: brickX, 
+                    y: brickY, 
+                    status: 1, 
+                    color: config.colors[r % config.colors.length] 
+                };
+            }
+        }
+    }
+
+    function resetGame() {
+        score = 0;
+        ball.x = W / 2;
+        ball.y = paddle.y - 15;
+        // 随机一个初始X方向
+        ball.dx = (Math.random() > 0.5 ? 1 : -1) * config.ballSpeed;
+        ball.dy = -config.ballSpeed;
+        paddle.x = (W - paddle.width) / 2;
+        particles = [];
+        shakeDuration = 0;
+        isMovingLeft = false;
+        isMovingRight = false;
+        initBricks();
+    }
+    
+    // ------------------- 绘图辅助函数 -------------------
+
+    function drawRoundRect(x, y, w, h, radius, color) {
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.arcTo(x + w, y, x + w, y + h, radius);
+        ctx.arcTo(x + w, y + h, x, y + h, radius);
+        ctx.arcTo(x, y + h, x, y, radius);
+        ctx.arcTo(x, y, x + w, y, radius);
+        ctx.closePath();
+        ctx.fillStyle = color;
+        ctx.fill();
+        // 卡通阴影/高光效果
+        ctx.fillStyle = 'rgba(0,0,0,0.1)';
+        ctx.fill();
+        ctx.fillStyle = color;
+    }
+
+    // ------------------- 特效和粒子 -------------------
+    
+    class Particle {
+        constructor(x, y, color) {
+            this.x = x;
+            this.y = y;
+            this.color = color;
+            this.size = Math.random() * 4 + 2;
+            this.speedX = Math.random() * 4 - 2;
+            this.speedY = Math.random() * 4 - 2;
+            this.gravity = 0.15;
+            this.alpha = 1;
+        }
+        update() {
+            this.x += this.speedX;
+            this.y += this.speedY;
+            this.speedY += this.gravity;
+            this.size *= 0.96;
+            this.alpha -= 0.05;
+        }
+        draw() {
+            ctx.save();
+            ctx.globalAlpha = this.alpha;
+            ctx.fillStyle = this.color;
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, this.size, 0, Math.PI*2);
+            ctx.fill();
+            ctx.restore();
+        }
+    }
+
+    function createExplosion(x, y, color) {
+        for(let i=0; i<10; i++) {
+            particles.push(new Particle(x, y, color));
+        }
+        startShake();
+    }
+
+    function startShake() {
+        shakeDuration = 8; // 较短的震动帧数
+    }
+    
+    function applyShake() {
+        if (shakeDuration > 0) {
+            const magnitude = 3;
+            const dx = Math.random() * magnitude - magnitude/2;
+            const dy = Math.random() * magnitude - magnitude/2;
+            ctx.translate(dx, dy);
+            shakeDuration--;
+        }
+    }
+
+    // ------------------- 核心游戏绘制 -------------------
+
+    function drawBall() {
+        ctx.beginPath();
+        ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI*2);
+        ctx.fillStyle = ball.color;
+        ctx.fill();
+        ctx.closePath();
+    }
+
+    function drawPaddle() {
+        drawRoundRect(paddle.x, paddle.y, paddle.width, paddle.height, paddle.radius, paddle.color);
+    }
+
+    function drawBricks() {
+        let activeBricks = 0;
+        for(let c=0; c<config.brickCols; c++) {
+            for(let r=0; r<config.brickRows; r++) {
+                let b = bricks[c][r];
+                if(b.status == 1) {
+                    activeBricks++;
+                    drawRoundRect(b.x, b.y, brickInfo.width, brickInfo.height, 5, b.color);
+                }
+            }
+        }
+        
+        // 胜利检测
+        if(activeBricks === 0 && gameRunning) {
+            gameOver(true);
+        }
+    }
+
+    function drawScore() {
+        ctx.font = "bold 24px 'Fredoka One'";
+        ctx.fillStyle = "#2c3e50";
+        // 当前得分
+        ctx.fillText("得分: " + score, 15, 35);
+        // 最高分
+        ctx.fillText("最高分: " + highScore, W - 150, 35);
+    }
+
+    // ------------------- 核心游戏逻辑 -------------------
+
+    function movePaddle() {
+        if (isMovingLeft) {
+            paddle.dx = -config.paddleSpeed;
+        } else if (isMovingRight) {
+            paddle.dx = config.paddleSpeed;
+        } else {
+            paddle.dx = 0;
+        }
+        
+        paddle.x += paddle.dx;
+        
+        // 边界检测
+        if(paddle.x < 0) paddle.x = 0;
+        if(paddle.x + paddle.width > W) paddle.x = W - paddle.width;
+    }
+
+    function collisionDetection() {
+        // 砖块碰撞
+        for(let c=0; c<config.brickCols; c++) {
+            for(let r=0; r<config.brickRows; r++) {
+                let b = bricks[c][r];
+                if(b.status == 1) {
+                    if(ball.x + ball.radius > b.x && ball.x - ball.radius < b.x + brickInfo.width && 
+                       ball.y + ball.radius > b.y && ball.y - ball.radius < b.y + brickInfo.height) {
+                        
+                        ball.dy = -ball.dy;
+                        b.status = 0;
+                        score += 10;
+                        
+                        // 特效触发
+                        createExplosion(b.x + brickInfo.width/2, b.y + brickInfo.height/2, b.color);
+                    }
+                }
+            }
+        }
+    }
+
+    function update() {
+        if(!gameRunning) return;
+
+        movePaddle();
+        
+        // 球的移动
+        ball.x += ball.dx;
+        ball.y += ball.dy;
+
+        // 墙壁反弹
+        if(ball.x + ball.radius > W || ball.x - ball.radius < 0) {
+            ball.dx = -ball.dx;
+        }
+        if(ball.y - ball.radius < 0) {
+            ball.dy = -ball.dy;
+        } else if(ball.y + ball.radius > H) {
+            // 掉到底部，游戏结束
+            gameOver(false);
+        }
+
+        // 挡板碰撞（增加物理偏转）
+        if(ball.y + ball.radius >= paddle.y && 
+           ball.x >= paddle.x && 
+           ball.x <= paddle.x + paddle.width && 
+           ball.y < paddle.y + paddle.height) { // 确保球没有完全穿过挡板
+            
+            ball.dy = -Math.abs(ball.dy); // 强制向上
+            
+            // 根据击中位置改变X方向速度
+            let hitPoint = ball.x - (paddle.x + paddle.width/2);
+            // 速度上限
+            ball.dx = Math.min(Math.max(hitPoint * 0.2, -8), 8); 
+        }
+
+        collisionDetection();
+    }
+
+    function draw() {
+        // 清除画布
+        ctx.clearRect(0, 0, W, H);
+        
+        // 应用震屏
+        ctx.save(); 
+        applyShake();
+
+        drawBricks();
+        drawBall();
+        drawPaddle();
+        
+        // 绘制粒子
+        particles.forEach((p, index) => {
+            if(p.alpha <= 0) particles.splice(index, 1);
+            else {
+                p.update();
+                p.draw();
+            }
+        });
+
+        ctx.restore(); // 恢复震屏前的坐标系
+
+        drawScore();
+
+        if(gameRunning) {
+            animationId = requestAnimationFrame(draw);
+            update();
+        }
+    }
+
+    // ------------------- 游戏流程控制 -------------------
+    
+    function startGame() {
+        resetGame();
+        gameRunning = true;
+        uiLayer.classList.add('hidden');
+        touchHint.classList.add('hidden'); // 隐藏触摸提示
+        draw();
+    }
+
+    function gameOver(win) {
+        gameRunning = false;
+        cancelAnimationFrame(animationId);
+        
+        // 1. 更新最高分
+        if (score > highScore) {
+            highScore = score;
+            localStorage.setItem('brick_breaker_high_score', highScore);
+        }
+
+        // 2. 刷新 UI
+        titleText.innerText = win ? "恭喜胜利!" : "游戏结束";
+        titleText.style.color = win ? "#2ecc71" : "#e74c3c";
+        currentScoreText.innerText = score;
+        finalHighScoreText.innerText = highScore;
+        startBtn.innerText = "再玩一次";
+        
+        uiLayer.classList.remove('hidden');
+        touchHint.classList.remove('hidden'); // 显示触摸提示
+    }
+
+    // ------------------- 移动端触摸控制 -------------------
+    
+    function handleTouchStart(e) {
+        e.preventDefault(); // 防止默认滚动或缩放
+        const touchX = e.touches[0].clientX - canvas.getBoundingClientRect().left;
+
+        if (touchX < W / 2) {
+            isMovingLeft = true;
+            isMovingRight = false;
+        } else {
+            isMovingRight = true;
+            isMovingLeft = false;
+        }
+    }
+
+    function handleTouchEnd(e) {
+        // 当所有手指都离开屏幕时，停止移动
+        if (e.touches.length === 0) {
+            isMovingLeft = false;
+            isMovingRight = false;
+        }
+    }
+
+    // 绑定触摸事件
+    canvas.addEventListener('touchstart', handleTouchStart, false);
+    canvas.addEventListener('touchmove', handleTouchStart, false); // 移动时也更新方向
+    canvas.addEventListener('touchend', handleTouchEnd, false);
+    canvas.addEventListener('touchcancel', handleTouchEnd, false);
+    startBtn.addEventListener('click', startGame);
+
+    // ------------------- 初始渲染 -------------------
+    
+    // 渲染第一次画面
+    resetGame();
+    drawBricks();
+    drawPaddle();
+    drawBall();
+    touchHint.classList.remove('hidden');
+
+</script>
+</body>
+</html>
